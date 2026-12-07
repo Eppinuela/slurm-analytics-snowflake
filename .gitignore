@@ -221,3 +221,16 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- Project-specific ---
+# Generated synthetic data (recreate with the generator script)
+data/
+*.csv
+*.csv.gz
+*.parquet
+
+# Snowflake / Streamlit credentials - never commit
+.env
+connections.toml
+config.toml
+.streamlit/secrets.toml
