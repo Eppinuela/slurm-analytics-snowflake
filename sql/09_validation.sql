@@ -14,7 +14,8 @@ SELECT
   COUNT_IF(job_id IS NULL OR submit_time IS NULL OR elapsed_sec IS NULL) AS parse_failures
 FROM JOBS;
 
--- Check 2: median queue wait (min) -> gpu 153.7 | mig 50.8 | cpu 17.1 | debug 2.2
+-- Check 2: median queue wait (min) -> gpu 153.7 | mig 50.8 | cpu 17.1 | debug 2.3
+-- (exact debug median = 135 s = 2.25 min; Python round() gives 2.2 via banker's rounding, Snowflake ROUND gives 2.3 - both correct)
 SELECT partition_name,
        ROUND(MEDIAN(queue_wait_min), 1) AS median_wait_min
 FROM JOBS
