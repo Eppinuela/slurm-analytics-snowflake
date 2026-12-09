@@ -82,7 +82,11 @@ waits = run(f"""
 w = waits.set_index("PARTITION")
 gpu_vs_cpu = float(w.loc["gpu", "MEDIAN_WAIT_MIN"]) / float(w.loc["cpu", "MEDIAN_WAIT_MIN"])
 
-st.subheader(f"1. Full-GPU jobs wait {gpu_vs_cpu:.0f}x longer than CPU jobs")
+st.subheader(
+    f"1. Full-GPU jobs wait {gpu_vs_cpu:.1f}x as long as CPU jobs"
+    if gpu_vs_cpu >= 1 else
+    f"1. Full-GPU jobs wait less than CPU jobs ({gpu_vs_cpu:.1f}x)"
+)
 st.write(
     f"Median queue wait is **{float(w.loc['gpu', 'MEDIAN_WAIT_MIN']):.0f} min** on the `gpu` "
     f"partition vs **{float(w.loc['cpu', 'MEDIAN_WAIT_MIN']):.0f} min** on `cpu`. "
@@ -146,8 +150,7 @@ right.dataframe(
         "JOBS": "Jobs",
         "GPU_HOURS_USED": "GPU-h used",
         "GPU_HOURS_FREED": "GPU-h freed",
-    }).round(0),
-    hide_index=True,
+    }).round(0).set_index("Suggested"),
     use_container_width=True,
 )
 st.caption(
@@ -241,8 +244,8 @@ st.write(
     "had no activity at all. Unused accounts are attack surface: review, then disable or archive."
 )
 st.dataframe(
-    idle.rename(columns={"ACCOUNT": "Account", "USERS": "Users", "IDLE_USERS": "Idle users"}),
-    hide_index=True,
+    idle.rename(columns={"ACCOUNT": "Account", "USERS": "Users", "IDLE_USERS": "Idle users"})
+    .set_index("Account"),
     use_container_width=True,
 )
 
