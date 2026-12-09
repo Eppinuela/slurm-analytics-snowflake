@@ -23,3 +23,15 @@ CREATE STREAMLIT SLURM_ANALYTICS.ANALYTICS.SLURM_DASHBOARD
 
 -- Check: query_warehouse = SLURM_WH, compute_pool = NULL
 DESCRIBE STREAMLIT SLURM_ANALYTICS.ANALYTICS.SLURM_DASHBOARD;
+
+-- ---------------------------------------------------------------------------
+-- REDEPLOY after changing streamlit/streamlit_app.py
+-- 1. Clear the old copy from the stage:
+REMOVE @SLURM_ANALYTICS.ANALYTICS.APP_STAGE;
+-- 2. Upload the new streamlit_app.py to APP_STAGE (Ingestion -> Add Data)
+-- 3. Recreate the app from the stage (same settings, warehouse runtime):
+CREATE OR REPLACE STREAMLIT SLURM_ANALYTICS.ANALYTICS.SLURM_DASHBOARD
+  FROM @SLURM_ANALYTICS.ANALYTICS.APP_STAGE
+  MAIN_FILE = 'streamlit_app.py'
+  QUERY_WAREHOUSE = SLURM_WH
+  RUNTIME_NAME = 'SYSTEM$WAREHOUSE_RUNTIME';
