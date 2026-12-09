@@ -9,7 +9,8 @@ Snowflake pipeline would also load real exports unchanged:
   data/sacctmgr_assoc.txt    user/account roster, like `sacctmgr show assoc -P`
 
 NO real users, accounts, or cluster data are used. Everything is random,
-but with deliberate, realistic patterns baked in so the analytics have
+but sized to a plausible cluster (CLUSTER_* settings, filled to a target
+utilization) and with deliberate, realistic patterns baked in so the analytics have
 something real to find:
   - more submissions on weekdays and during working hours
   - GPU / MIG partitions wait much longer than CPU
@@ -26,8 +27,7 @@ job-step lines (.batch / .0); here they are put on the job line directly.
 Standard library only. Reproducible with --seed.
 
 Usage:
-  python3 generator/generate_sacct.py --gzip            # 500k jobs, gzipped (recommended)
-  python3 generator/generate_sacct.py --jobs 10000      # small test file
+  python3 generator/generate_sacct.py --gzip            # gzipped output (recommended)
 """
 
 import argparse
@@ -46,6 +46,13 @@ CLUSTER = "hpc01"
 START_DATE = datetime(2026, 9, 1)   # first submit day
 DAYS = 91                           # Sep 1 - Nov 30, 2026
 
+# Cluster capacity: the generator fills it to a target utilization, so totals
+# (CPU-hours, GPU-hours) are physically possible for a cluster this size.
+CLUSTER_CPU_CORES = 2000            # cores in the debug + cpu partitions
+CLUSTER_GPUS = 64                   # A100 80GB, shared by the gpu + mig partitions
+TARGET_CPU_UTIL = 0.75
+TARGET_GPU_UTIL = 0.70
+
 N_ACCOUNTS = 40                     # accounts that run jobs
 N_IDLE_ACCOUNTS = 4                 # accounts in the roster with zero jobs
 N_USERS = 200                       # users that run jobs
@@ -62,10 +69,16 @@ MIG_PROFILES = {"1g.10gb": 0.45, "2g.20gb": 0.25, "3g.40gb": 0.20, "4g.40gb": 0.
 # partition -> settings
 PARTITIONS = {
     #          share  median wait (min)  timelimits (hours)        cpus choices
-    "debug": dict(share=0.15, wait_med=2,   limits=[0.5, 1],           cpus=[1, 2, 4, 8]),
-    "cpu":   dict(share=0.50, wait_med=15,  limits=[1, 4, 12, 24, 72], cpus=[4, 8, 16, 32, 64, 128]),
-    "mig":   dict(share=0.22, wait_med=45,  limits=[1, 4, 12, 24],     cpus=[4, 8, 16]),
-    "gpu":   dict(share=0.13, wait_med=180, limits=[4, 12, 24, 72],    cpus=[16, 32, 64]),
+    #          share = split WITHIN the CPU side (debug/cpu) or GPU side (mig/gpu)
+    #          limits/cpus = (choices, weights): most jobs small and short
+    "debug": dict(share=0.20, wait_med=2,   limits=([0.5, 1], [0.6, 0.4]),
+                  cpus=([1, 2, 4, 8], [0.4, 0.3, 0.2, 0.1])),
+    "cpu":   dict(share=0.80, wait_med=15,  limits=([1, 4, 12, 24, 72], [0.35, 0.30, 0.18, 0.12, 0.05]),
+                  cpus=([1, 2, 4, 8, 16, 32, 64, 128], [0.22, 0.15, 0.2, 0.17, 0.12, 0.08, 0.04, 0.02])),
+    "mig":   dict(share=0.65, wait_med=45,  limits=([1, 4, 12, 24], [0.35, 0.35, 0.2, 0.1]),
+                  cpus=([2, 4, 8], [0.4, 0.4, 0.2])),
+    "gpu":   dict(share=0.35, wait_med=180, limits=([4, 12, 24, 72], [0.4, 0.3, 0.2, 0.1]),
+                  cpus=([8, 16, 32], [0.4, 0.4, 0.2])),
 }
 
 QOS_BY_PARTITION = {
@@ -176,11 +189,14 @@ def load_factor(dt):
     return weekday * (0.5 + hourly)
 
 
-def pick_partition(rng, user):
-    shares = {p: c["share"] for p, c in PARTITIONS.items()}
-    shares["mig"] *= 0.5 + 1.5 * user["gpu_affinity"]
-    shares["gpu"] *= 0.5 + 1.5 * user["gpu_affinity"]
-    return weighted_choice(rng, shares)
+def pick_partition(rng, side):
+    parts = ("mig", "gpu") if side == "gpu" else ("debug", "cpu")
+    return weighted_choice(rng, {p: PARTITIONS[p]["share"] for p in parts})
+
+
+def pick(rng, choices_weights):
+    choices, weights = choices_weights
+    return rng.choices(choices, weights=weights, k=1)[0]
 
 
 def pick_state(rng, partition, account):
@@ -199,14 +215,14 @@ def pick_state(rng, partition, account):
 # ---------------------------------------------------------------------------
 
 
-def make_job(rng, user):
-    partition = pick_partition(rng, user)
+def make_job(rng, user, side):
+    partition = pick_partition(rng, side)
     pcfg = PARTITIONS[partition]
     qos = rng.choice(QOS_BY_PARTITION[partition])
 
     submit = submit_time(rng)
-    limit_s = int(rng.choice(pcfg["limits"]) * 3600)
-    ncpus = rng.choice(pcfg["cpus"])
+    limit_s = int(pick(rng, pcfg["limits"]) * 3600)
+    ncpus = pick(rng, pcfg["cpus"])
     nnodes = 1 if partition != "cpu" or ncpus <= 64 else rng.choice([1, 2, 4])
     mem_gb = rng.choice([4, 8, 16, 32, 64, 128, 256]) if partition != "debug" else rng.choice([2, 4, 8])
 
@@ -222,13 +238,13 @@ def make_job(rng, user):
     cancelled_pending = state == "CANCELLED" and rng.random() < 0.4
 
     # --- GRES / TRES request
-    gres, ngpu, gpu_cap_gb = "", 0, 0
+    gres, ngpu, gpu_cap_gb, profile = "", 0, 0, ""
     if partition == "mig":
         profile = weighted_choice(rng, MIG_PROFILES)
         ngpu, gpu_cap_gb = 1, int(profile.split(".")[1].rstrip("gb"))
         gres = f",gres/gpu=1,gres/gpu:{profile}=1"
     elif partition == "gpu":
-        ngpu = rng.choices([1, 2, 4, 8], weights=[0.55, 0.25, 0.15, 0.05], k=1)[0]
+        ngpu = rng.choices([1, 2, 4, 8], weights=[0.70, 0.18, 0.09, 0.03], k=1)[0]
         gpu_cap_gb = GPU_MEM_GB
         nnodes = 2 if ngpu == 8 else 1
         gres = f",gres/gpu={ngpu},gres/gpu:a100={ngpu}"
@@ -295,6 +311,11 @@ def make_job(rng, user):
         ],
         partition=partition,
         state=state,
+        cpu_hours=elapsed_s * ncpus / 3600,
+        # MIG slice = fraction of a full GPU (e.g. 3g.40gb = 3/7)
+        gpu_equiv_hours=elapsed_s / 3600 * (
+            int(profile[0]) / 7 if partition == "mig" else ngpu
+        ),
     )
 
 
@@ -311,7 +332,6 @@ def write_lines(path, header, rows, use_gzip):
 
 def main():
     ap = argparse.ArgumentParser(description="Generate synthetic Slurm accounting data.")
-    ap.add_argument("--jobs", type=int, default=500_000, help="number of jobs (default 500000)")
     ap.add_argument("--seed", type=int, default=42, help="random seed (default 42)")
     ap.add_argument("--outdir", default="data", help="output directory (default data/)")
     ap.add_argument("--gzip", action="store_true", help="gzip the output files")
@@ -319,9 +339,25 @@ def main():
 
     rng = random.Random(args.seed)
     users, idle_users, active_accounts, idle_accounts = build_population(rng)
-    weights = [u["activity"] for u in users]
-
-    jobs = [make_job(rng, u) for u in rng.choices(users, weights=weights, k=args.jobs)]
+    hours = DAYS * 24
+    budgets = {
+        "cpu": CLUSTER_CPU_CORES * hours * TARGET_CPU_UTIL,
+        "gpu": CLUSTER_GPUS * hours * TARGET_GPU_UTIL,
+    }
+    # GPU-heavy users submit more to the GPU side, CPU-heavy users to the CPU side
+    side_weights = {
+        "cpu": [u["activity"] * (1.2 - u["gpu_affinity"]) for u in users],
+        "gpu": [u["activity"] * (0.2 + u["gpu_affinity"]) for u in users],
+    }
+    jobs, used = [], {}
+    for side in ("cpu", "gpu"):
+        key = "cpu_hours" if side == "cpu" else "gpu_equiv_hours"
+        used[side] = 0.0
+        while used[side] < budgets[side]:
+            user = rng.choices(users, weights=side_weights[side], k=1)[0]
+            job = make_job(rng, user, side)
+            jobs.append(job)
+            used[side] += job[key]
     jobs.sort(key=lambda j: j["submit"])
     for i, job in enumerate(jobs):
         job["row"][0] = str(1_000_000 + i)
@@ -343,6 +379,8 @@ def main():
     print(f"Wrote {len(jobs):,} jobs to {jobs_path} ({os.path.getsize(jobs_path) / 1e6:.1f} MB)")
     print(f"Wrote {len(roster):,} roster rows to {assoc_path}")
     print("Date range:", fmt_ts(jobs[0]["submit"]), "->", fmt_ts(jobs[-1]["submit"]))
+    print(f"Cluster: {CLUSTER_CPU_CORES:,} cores @ {used['cpu'] / (CLUSTER_CPU_CORES * hours):.0%} | "
+          f"{CLUSTER_GPUS} GPUs @ {used['gpu'] / (CLUSTER_GPUS * hours):.0%} (GPU-equivalent)")
     job_users = {j["row"][1] for j in jobs}
     job_accounts = {j["row"][2] for j in jobs}
     roster_users = {r[2] for r in roster}

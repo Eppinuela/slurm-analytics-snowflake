@@ -1,7 +1,7 @@
 -- 08_jobs_view.sql
 -- ANALYTICS.JOBS: cleaned, typed jobs + seff-style metrics, computed on the fly from RAW.
 -- parsed  = text -> real types (timestamps, seconds, GB, GPU count, MIG profile)
--- derived = queue wait, GPU capacity/type
+-- derived = queue wait, GPU capacity/type, GPU-equivalents (MIG slice = g/7 of a GPU)
 -- final   = efficiency ratios, CPU/GPU-hours, calendar fields
 
 USE ROLE SLURM_DEV;
@@ -50,7 +50,12 @@ derived AS (
     CASE
       WHEN mig_profile IS NOT NULL THEN 'MIG ' || mig_profile
       WHEN gpus > 0 THEN 'A100 80GB (full)'
-    END                                                         AS gpu_type
+    END                                                         AS gpu_type,
+    -- GPU-equivalents: a MIG slice is a fraction of an A100 (3g.40gb = 3/7)
+    CASE
+      WHEN mig_profile IS NOT NULL THEN TRY_TO_NUMBER(LEFT(mig_profile, 1)) / 7
+      ELSE gpus
+    END                                                         AS gpu_equiv
   FROM parsed
 )
 SELECT
@@ -61,13 +66,13 @@ SELECT
   DIV0NULL(max_rss_gb, req_mem_gb)                              AS mem_efficiency,
   DIV0NULL(gpu_mem_used_gb, gpu_mem_capacity_gb)                AS gpu_mem_efficiency,
   elapsed_sec * ncpus / 3600                                    AS cpu_hours,
-  elapsed_sec * gpus / 3600                                     AS gpu_hours,
+  elapsed_sec * gpu_equiv / 3600                                AS gpu_hours,   -- GPU-equivalent hours
   submit_time::DATE                                             AS submit_date,
   HOUR(submit_time)                                             AS submit_hour,
   DAYNAME(submit_time)                                          AS submit_dow
 FROM derived;
 
--- Check: 500000 | 491297 | 21971 | 0
+-- Check: 100047 | 98369 | 4418 | 0
 SELECT
   COUNT(*)                      AS total_jobs,
   COUNT_IF(started)             AS started_jobs,
