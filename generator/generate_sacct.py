@@ -27,7 +27,12 @@ job-step lines (.batch / .0); here they are put on the job line directly.
 Standard library only. Reproducible with --seed.
 
 Usage:
-  python3 generator/generate_sacct.py --gzip            # gzipped output (recommended)
+  python3 generator/generate_sacct.py --gzip            # history: Sep-Nov 2026 (recommended)
+  python3 generator/generate_sacct.py --gzip --start 2026-12-01 --days 1
+      # one daily batch -> data/sacct_daily_2026-12-01.txt.gz (jobs only, no roster)
+
+Daily batches use their own seed and JobID range (1,000,000 + 10,000 x day offset),
+so they never collide with the history file or with each other.
 """
 
 import argparse
@@ -43,8 +48,9 @@ from datetime import datetime, timedelta
 # ---------------------------------------------------------------------------
 
 CLUSTER = "hpc01"
-START_DATE = datetime(2026, 9, 1)   # first submit day
-DAYS = 91                           # Sep 1 - Nov 30, 2026
+BASE_DATE = datetime(2026, 9, 1)    # start of the historical dataset
+START_DATE = BASE_DATE              # first submit day (overridable with --start)
+DAYS = 91                           # Sep 1 - Nov 30, 2026 (overridable with --days)
 
 # Cluster capacity: the generator fills it to a target utilization, so totals
 # (CPU-hours, GPU-hours) are physically possible for a cluster this size.
@@ -332,12 +338,25 @@ def write_lines(path, header, rows, use_gzip):
 
 def main():
     ap = argparse.ArgumentParser(description="Generate synthetic Slurm accounting data.")
-    ap.add_argument("--seed", type=int, default=42, help="random seed (default 42)")
+    ap.add_argument("--seed", type=int, default=None,
+                    help="random seed (default: 42 + days since 2026-09-01)")
+    ap.add_argument("--start", default=None, help="first submit day, YYYY-MM-DD (default 2026-09-01)")
+    ap.add_argument("--days", type=int, default=None, help="number of days (default 91)")
     ap.add_argument("--outdir", default="data", help="output directory (default data/)")
     ap.add_argument("--gzip", action="store_true", help="gzip the output files")
     args = ap.parse_args()
 
-    rng = random.Random(args.seed)
+    global START_DATE, DAYS
+    if args.start:
+        START_DATE = datetime.strptime(args.start, "%Y-%m-%d")
+    if args.days:
+        DAYS = args.days
+    offset = (START_DATE - BASE_DATE).days
+    daily = offset > 0
+    seed = args.seed if args.seed is not None else 42 + offset
+    jobid_base = 1_000_000 + 10_000 * offset if daily else 1_000_000
+
+    rng = random.Random(seed)
     users, idle_users, active_accounts, idle_accounts = build_population(rng)
     hours = DAYS * 24
     budgets = {
@@ -360,11 +379,16 @@ def main():
             used[side] += job[key]
     jobs.sort(key=lambda j: j["submit"])
     for i, job in enumerate(jobs):
-        job["row"][0] = str(1_000_000 + i)
+        job["row"][0] = str(jobid_base + i)
 
+    prefix = f"sacct_daily_{START_DATE:%Y-%m-%d}" if daily else "sacct_synthetic"
     jobs_path = write_lines(
-        os.path.join(args.outdir, "sacct_synthetic.txt"), HEADER, (j["row"] for j in jobs), args.gzip
+        os.path.join(args.outdir, f"{prefix}.txt"), HEADER, (j["row"] for j in jobs), args.gzip
     )
+    if daily:
+        print(f"Wrote {len(jobs):,} jobs to {jobs_path} "
+              f"(JobIDs {jobid_base:,}-{jobid_base + len(jobs) - 1:,}, seed {seed})")
+        return
 
     roster = [
         [CLUSTER, u["account"], u["name"], str(rng.choice([1, 1, 1, 2, 5])), "normal"]
