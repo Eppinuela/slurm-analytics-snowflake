@@ -6,9 +6,14 @@ from the data plus one chart. Finding 2 doubles as a GPU right-sizing advisor.
 Cost: every query is cached for an hour (st.cache_data), so clicking around
 does not re-run queries on the warehouse.
 """
+import json
+import uuid
+from datetime import date, datetime
 from decimal import Decimal
 
+import _snowflake  # Streamlit-in-Snowflake bridge to Snowflake REST APIs (no credentials needed)
 import altair as alt
+import pandas as pd
 import streamlit as st
 from snowflake.snowpark.context import get_active_session
 
@@ -17,6 +22,8 @@ session = get_active_session()
 
 JOBS = "SLURM_ANALYTICS.ANALYTICS.JOBS"
 ROSTER = "SLURM_ANALYTICS.RAW.SACCTMGR_ASSOC"
+SEMANTIC_VIEW = "SLURM_ANALYTICS.ANALYTICS.SLURM_JOBS_SV"
+EVAL_TABLE = "ANALYST_EVAL_RESULTS"  # created in the app's schema (ANALYTICS) on first run
 
 
 @st.cache_data(ttl=3600)
@@ -249,9 +256,186 @@ st.dataframe(
     use_container_width=True,
 )
 
+# =============================================================================
+# Cortex Analyst: plain-English questions -> SQL, plus an evaluation harness
+# =============================================================================
+
+
+def ask_analyst(question):
+    """Send one question to Cortex Analyst. Returns (text, sql, error)."""
+    body = {
+        "messages": [{"role": "user", "content": [{"type": "text", "text": question}]}],
+        "semantic_view": SEMANTIC_VIEW,
+    }
+    resp = _snowflake.send_snow_api_request(
+        "POST", "/api/v2/cortex/analyst/message", {}, {}, body, None, 60000
+    )
+    content = json.loads(resp["content"])
+    if resp["status"] >= 400:
+        return None, None, f"HTTP {resp['status']}: {content.get('message', content)}"
+    text, sql = [], None
+    for item in content["message"]["content"]:
+        if item["type"] == "text":
+            text.append(item["text"])
+        elif item["type"] == "sql":
+            sql = item["statement"]
+        elif item["type"] == "suggestions":
+            text.append("Try instead: " + " / ".join(item["suggestions"]))
+    return "\n\n".join(text), sql, None
+
+
+def run_sql(sql):
+    """Run SQL without caching (generated SQL changes every time)."""
+    df = session.sql(sql.strip().rstrip(";")).to_pandas()
+    for col in df.columns:
+        if df[col].map(lambda v: isinstance(v, Decimal)).any():
+            df[col] = df[col].astype(float)
+    return df
+
+
+st.divider()
+st.header("Ask a question")
+st.caption(
+    "Cortex Analyst turns your question into SQL using the semantic view SLURM_JOBS_SV. "
+    "Each question uses a small amount of AI credits."
+)
+q = st.text_input("Question", placeholder="Which 5 accounts wasted the most CPU core-hours in October?")
+if st.button("Ask") and q.strip():
+    with st.spinner("Asking Cortex Analyst..."):
+        text, sql, err = ask_analyst(q)
+    if err:
+        st.error(err)
+    else:
+        if text:
+            st.write(text)
+        if sql:
+            st.code(sql, language="sql")
+            try:
+                st.dataframe(run_sql(sql), use_container_width=True)
+            except Exception as e:  # show bad SQL instead of crashing the page
+                st.error(f"Generated SQL failed: {e}")
+
+# --- Evaluation set: question + reference SQL (answers come from the data, not hard-coded) ---
+# mode "rows": same row count and every reference value found in the answer
+# mode "top1": the reference value appears in the answer's FIRST row (ranking questions)
+# mode "refuse": the question is out of scope; pass if Analyst returns no SQL
+EVAL_SET = [
+    ("Q01", "How many jobs were submitted in total?", "rows",
+     f"SELECT COUNT(*) FROM {JOBS}"),
+    ("Q02", "What is the median queue wait in minutes for each partition?", "rows",
+     f"SELECT MEDIAN(queue_wait_min) FROM {JOBS} WHERE started GROUP BY partition_name"),
+    ("Q03", "Which account used the most GPU-hours?", "top1",
+     f"SELECT account FROM {JOBS} GROUP BY account ORDER BY SUM(gpu_hours) DESC LIMIT 1"),
+    ("Q04", "What is the timeout rate for the project proj_bio07?", "rows",
+     f"SELECT 100 * COUNT_IF(state = 'TIMEOUT') / COUNT(*) FROM {JOBS} WHERE account = 'proj_bio07'"),
+    ("Q05", "How many jobs ran out of memory in October 2026?", "rows",
+     f"SELECT COUNT(*) FROM {JOBS} WHERE state = 'OUT_OF_MEMORY' "
+     f"AND submit_time >= '2026-10-01' AND submit_time < '2026-11-01'"),
+    ("Q06", "What is the CPU efficiency of the cpu partition?", "rows",
+     f"SELECT DIV0NULL(SUM(total_cpu_sec) / 3600, SUM(cpu_hours)) FROM {JOBS} "
+     f"WHERE partition_name = 'cpu'"),
+    ("Q07", "List the 5 accounts with the most wasted CPU core-hours.", "rows",
+     f"SELECT account FROM {JOBS} GROUP BY account "
+     f"ORDER BY SUM(cpu_hours) - SUM(total_cpu_sec) / 3600 DESC LIMIT 5"),
+    ("Q08", "How many GPU-hours were used on MIG slices?", "rows",
+     f"SELECT SUM(gpu_hours) FROM {JOBS} WHERE partition_name = 'mig'"),
+    ("Q09", "What percentage of jobs did not complete successfully?", "rows",
+     f"SELECT 100 * COUNT_IF(state <> 'COMPLETED') / COUNT(*) FROM {JOBS}"),
+    ("Q10", "Which day of the week has the most job submissions?", "top1",
+     f"SELECT submit_dow FROM {JOBS} GROUP BY submit_dow ORDER BY COUNT(*) DESC LIMIT 1"),
+    ("Q11", "How many different users submitted jobs in November 2026?", "rows",
+     f"SELECT COUNT(DISTINCT user_name) FROM {JOBS} "
+     f"WHERE submit_time >= '2026-11-01' AND submit_time < '2026-12-01'"),
+    ("Q12", "What is the median queue wait for GPU jobs submitted on weekends?", "rows",
+     f"SELECT MEDIAN(queue_wait_min) FROM {JOBS} WHERE partition_name = 'gpu' AND started "
+     f"AND submit_dow IN ('Sat', 'Sun')"),
+    ("Q13", "How many full A100 jobs used less than 10 GB of GPU memory?", "rows",
+     f"SELECT COUNT(*) FROM {JOBS} WHERE partition_name = 'gpu' AND gpu_mem_used_gb < 10"),
+    ("Q14", "Which MIG profile was used by the most jobs?", "top1",
+     f"SELECT COUNT(*) FROM {JOBS} WHERE mig_profile IS NOT NULL "
+     f"GROUP BY mig_profile ORDER BY COUNT(*) DESC LIMIT 1"),
+    ("Q15", "Show total reserved CPU core-hours per month.", "rows",
+     f"SELECT SUM(cpu_hours) FROM {JOBS} GROUP BY DATE_TRUNC('month', submit_time)"),
+    ("Q16", "Which users have an account but never submitted a job?", "refuse", None),
+]
+
+
+def norm_values(df):
+    """All cell values, normalized: numbers as floats, text lowercased."""
+    out = []
+    for v in df.to_numpy().ravel():
+        if v is None or (isinstance(v, float) and pd.isna(v)):
+            continue
+        if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool):
+            out.append(float(v))
+        elif isinstance(v, (date, datetime, pd.Timestamp)):
+            out.append(str(v)[:10])
+        else:
+            out.append(str(v).strip().lower())
+    return out
+
+
+def found(ref, values):
+    """Is the reference value in the answer? Numbers allow rounding differences."""
+    if isinstance(ref, float):
+        tol = max(0.006 * abs(ref), 0.051 if abs(ref) >= 1 else 0.006)
+        return any(isinstance(v, float) and abs(v - ref) <= tol for v in values)
+    return ref in values
+
+
+def grade(mode, ref_df, ans_df, sql):
+    if mode == "refuse":
+        return sql is None, "no SQL returned" if sql is None else "answered an out-of-scope question"
+    if ans_df is None:
+        return False, "no result"
+    ref_vals = norm_values(ref_df)
+    if mode == "top1":
+        ok = all(found(r, norm_values(ans_df.head(1))) for r in ref_vals)
+        return ok, "top row matches" if ok else "top row differs"
+    if len(ans_df) != len(ref_df):
+        return False, f"{len(ans_df)} rows, expected {len(ref_df)}"
+    missing = [r for r in ref_vals if not found(r, norm_values(ans_df))]
+    return not missing, "all values match" if not missing else f"missing {missing[:3]}"
+
+
+st.divider()
+st.header("Evaluate Cortex Analyst")
+st.caption(
+    f"Runs {len(EVAL_SET)} questions with known answers (reference SQL against the verified JOBS view), "
+    f"grades each one, and appends results to ANALYTICS.{EVAL_TABLE}. Uses {len(EVAL_SET)} Analyst calls per run."
+)
+label = st.text_input("Run label", value="baseline")
+if st.button(f"Run evaluation ({len(EVAL_SET)} questions)"):
+    run_id, rows = str(uuid.uuid4())[:8], []
+    bar_ = st.progress(0)
+    for i, (qid, question, mode, ref_sql) in enumerate(EVAL_SET):
+        text, sql, err = ask_analyst(question)
+        ans_df, note = None, err or ""
+        if sql:
+            try:
+                ans_df = run_sql(sql)
+            except Exception as e:
+                note = f"SQL error: {str(e)[:120]}"
+        ref_df = run_sql(ref_sql) if ref_sql else None
+        passed, why = (False, note) if err else grade(mode, ref_df, ans_df, sql)
+        rows.append({
+            "RUN_ID": run_id, "RUN_LABEL": label, "RUN_AT": datetime.utcnow().isoformat(),
+            "QID": qid, "QUESTION": question, "MODE": mode, "PASSED": bool(passed),
+            "REASON": why if not note or passed else f"{why} {note}".strip(),
+            "ANALYST_SQL": sql or "",
+        })
+        bar_.progress((i + 1) / len(EVAL_SET))
+    results = pd.DataFrame(rows)
+    score = results["PASSED"].mean()
+    st.metric(f"Accuracy ({label})", f"{100 * score:.0f}%  ({results['PASSED'].sum()}/{len(results)})")
+    st.dataframe(results[["QID", "QUESTION", "PASSED", "REASON"]].set_index("QID"),
+                 use_container_width=True)
+    session.write_pandas(results, EVAL_TABLE, auto_create_table=True, overwrite=False)
+    st.caption(f"Saved as run {run_id}. Compare runs: SELECT RUN_LABEL, AVG(PASSED::INT) "
+               f"FROM ANALYTICS.{EVAL_TABLE} GROUP BY 1;")
+
 st.divider()
 st.caption(
     "Pipeline: synthetic sacct -P export -> Snowflake stage -> RAW -> ANALYTICS.JOBS view -> this app. "
-    "Metrics validated against an independent Python implementation. "
-    "Coming next: ask questions in plain English (Cortex Analyst)."
+    "Metrics validated against an independent Python implementation."
 )
