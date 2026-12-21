@@ -140,7 +140,7 @@ the warehouse resource monitor doesn't see. A billing query (`sql/12_cost_audit.
 had used ~6.3 credits as of Dec 10, about **3× all intentional warehouse work combined**.
 
 - The service was owned by `SYSTEM$MANAGED`, so even `ACCOUNTADMIN` couldn't suspend it directly. Suspending its **compute pool** did.
-- It **restarted later**: opening the Streamlit editor in the UI wakes it. Later costs were small (~0.6 credits), and the fix became a workflow rule plus a teardown check.
+- It **restarted later**: opening the Streamlit editor in the UI woke it, and at teardown it resumed the same minute it was suspended. The final fix was turning off the pool's `AUTO_RESUME`, then suspending it. Later costs were small (~0.6 credits).
 - The dashboard was redeployed with SQL on the **warehouse runtime**, so it runs on the capped warehouse (`sql/10_streamlit.sql`).
 
 Lesson: a resource monitor caps warehouses, not everything that bills. Check usage by service type, not just the warehouse you created.

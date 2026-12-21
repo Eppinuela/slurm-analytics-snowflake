@@ -28,4 +28,9 @@ SHOW COMPUTE POOLS;
 
 -- 4. Stop it. The service itself is SYSTEM$MANAGED (ALTER SERVICE is denied),
 --    but suspending the pool suspends every service on it.
+--    Suspending alone was not enough: with AUTO_RESUME = TRUE the managed service
+--    restarted the pool the same minute (and opening Streamlit in Workspaces woke it).
+--    The pool is owned by ACCOUNTADMIN, so turn auto-resume off first, then suspend.
+ALTER COMPUTE POOL SYSTEM_COMPUTE_POOL_CPU SET AUTO_RESUME = FALSE;
 ALTER COMPUTE POOL SYSTEM_COMPUTE_POOL_CPU SUSPEND;
+SHOW COMPUTE POOLS;   -- expect state STOPPING/SUSPENDED, auto_resume false
