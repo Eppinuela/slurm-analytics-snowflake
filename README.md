@@ -24,7 +24,7 @@ resource monitors, RBAC) · Streamlit in Snowflake · Cortex Analyst · Python �
 | Data | 100,047 jobs, 230 user/account associations |
 | Biggest finding | 28% of jobs that took a whole A100 would fit the smallest MIG slice. Right-sizing them frees **~12 A100s** of capacity |
 | Metric validation | Core metrics cross-checked against an independent Python implementation |
-| LLM accuracy (Cortex Analyst) | **87.5% → 93.8% → 100%** on a 16-question eval set, stable across 3 runs |
+| LLM accuracy (Cortex Analyst) | **87.5% → 93.8% → 100%** on a 16-question eval set, stable across 4 runs |
 | Cost controls | Hard credit cap enforced through RBAC; a billing audit found and stopped compute that bypassed it |
 
 ---
@@ -103,14 +103,14 @@ A text-to-SQL feature is only useful if its answers are right, so the app includ
 |---|---|---|---|
 | `baseline` | 2 | 87.5% | — |
 | `grader-fix` | 1 | 93.8% | Fixed a bug in **the harness itself**: `ROUND()` returned numpy integers, which the grader read as text and marked correct answers wrong |
-| `semantic-v2` | 3 | **100%** | Analyst had guessed the value `'A100 80GB'` (the real one is `'A100 80GB (full)'`). Fix: list exact category values in the semantic view and add a dedicated `mig_slice` dimension |
+| `semantic-v2` | 4 | **100%** | Analyst had guessed the value `'A100 80GB'` (the real one is `'A100 80GB (full)'`). Fix: list exact category values in the semantic view and add a dedicated `mig_slice` dimension |
 
 ![Evaluation run: 16/16](docs/images/04-eval.png)
 ![Accuracy across runs](docs/images/05-eval-comparison.png)
 
 Two things worth noting:
 
-- **The same question produced different SQL on different runs.** LLM output isn't deterministic, so the final configuration was run three times, not once.
+- **The same question produced different SQL on different runs.** LLM output isn't deterministic, so the final configuration was run four times, not once.
 - **100% is on this eval set, not a general claim.** The 16 questions were written by the same person who tuned the semantic view, so the set isn't independent. A held-out question set is the next step (see Future work).
 
 ---
