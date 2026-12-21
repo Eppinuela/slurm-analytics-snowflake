@@ -108,6 +108,8 @@ A text-to-SQL feature is only useful if its answers are right, so the app includ
 ![Evaluation run: 16/16](docs/images/04-eval.png)
 ![Accuracy across runs](docs/images/05-eval-comparison.png)
 
+*Screenshot taken after the third `semantic-v2` run. A fourth run also scored 100%. All runs are in [`docs/data/analyst_eval_results.csv`](docs/data/analyst_eval_results.csv).*
+
 Two things worth noting:
 
 - **The same question produced different SQL on different runs.** LLM output isn't deterministic, so the final configuration was run four times, not once.
