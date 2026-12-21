@@ -158,6 +158,7 @@ generator/generate_sacct.py   synthetic sacct -P + sacctmgr roster; history or d
 sql/01..14_*.sql              every step, in order, each with comments and a check query
 streamlit/streamlit_app.py    dashboard + Ask a question + evaluation harness
 docs/images/                  screenshots and demo GIF
+docs/data/                    exported eval results (112 graded answers) and hourly activity
 ```
 
 ## Reproduce it
@@ -179,6 +180,7 @@ Then run the SQL files in order. Each one ends with a check query and its expect
 | `11` | Reload with a fresh generator run |
 | `12` | Cost audit, run as `ACCOUNTADMIN` |
 | `13`–`14` | Semantic view for Cortex Analyst; evaluation comparison |
+| `15` | Hourly cluster-activity export (`docs/data/replay_hourly.csv`) |
 
 Generator options: `--start 2026-12-01 --days 1` produces a single daily batch with its own seed
 and non-overlapping job IDs, the format a scheduled export from a Slurm controller would deliver.
