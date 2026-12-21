@@ -5,6 +5,8 @@
 --   METRICS    = aggregates people ask about (median wait, GPU-hours, timeout rate)
 -- Names differ from the underlying columns on purpose (no self-references).
 -- Clause order matters: TABLES, FACTS, DIMENSIONS, METRICS, COMMENT, AI_SQL_GENERATION.
+-- v2 (after baseline eval): gpu_kind comment lists exact values (Analyst had guessed
+--     'A100 80GB' instead of 'A100 80GB (full)'); new mig_slice dimension for MIG questions.
 
 USE ROLE ACCOUNTADMIN;
 -- Cortex Analyst access for the project role (no-op if already granted)
@@ -62,8 +64,11 @@ CREATE OR REPLACE SEMANTIC VIEW SLURM_JOBS_SV
       WITH SYNONYMS ('status', 'outcome', 'end state')
       COMMENT = 'COMPLETED, FAILED, TIMEOUT, CANCELLED, OUT_OF_MEMORY or NODE_FAIL',
     jobs.gpu_kind          AS gpu_type
-      WITH SYNONYMS ('gpu type', 'mig profile', 'mig slice')
-      COMMENT = 'A100 80GB (full) or MIG <profile>. NULL for CPU-only jobs',
+      WITH SYNONYMS ('gpu type', 'gpu kind')
+      COMMENT = 'Exact values: ''A100 80GB (full)'', ''MIG 1g.10gb'', ''MIG 2g.20gb'', ''MIG 3g.40gb'', ''MIG 4g.40gb''. NULL for CPU-only jobs. Filter MIG jobs with gpu_kind LIKE ''MIG%'' or use mig_slice',
+    jobs.mig_slice         AS mig_profile
+      WITH SYNONYMS ('mig profile', 'mig slice', 'mig partition size', 'slice')
+      COMMENT = 'MIG profile only: ''1g.10gb'', ''2g.20gb'', ''3g.40gb'' or ''4g.40gb''. NULL for full-A100 and CPU jobs',
     jobs.submit_day        AS submit_date
       WITH SYNONYMS ('date', 'day')
       COMMENT = 'Date the job was submitted',

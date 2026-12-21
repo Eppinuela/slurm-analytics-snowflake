@@ -7,12 +7,14 @@ Cost: every query is cached for an hour (st.cache_data), so clicking around
 does not re-run queries on the warehouse.
 """
 import json
+import numbers
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
 import _snowflake  # Streamlit-in-Snowflake bridge to Snowflake REST APIs (no credentials needed)
 import altair as alt
+import numpy as np
 import pandas as pd
 import streamlit as st
 from snowflake.snowpark.context import get_active_session
@@ -366,7 +368,10 @@ def norm_values(df):
     for v in df.to_numpy().ravel():
         if v is None or (isinstance(v, float) and pd.isna(v)):
             continue
-        if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool):
+        if isinstance(v, (bool, np.bool_)):
+            out.append(str(bool(v)).lower())
+        elif isinstance(v, (numbers.Number, Decimal)):
+            # numbers.Number covers Python AND numpy ints/floats (ROUND() returns numpy int64)
             out.append(float(v))
         elif isinstance(v, (date, datetime, pd.Timestamp)):
             out.append(str(v)[:10])
