@@ -143,6 +143,10 @@ had used ~6.3 credits as of Dec 10, about **3× all intentional warehouse work c
 - It **restarted later**: opening the Streamlit editor in the UI woke it, and at teardown it resumed the same minute it was suspended. The final fix was turning off the pool's `AUTO_RESUME`, then suspending it. Later costs were small (~0.6 credits).
 - The dashboard was redeployed with SQL on the **warehouse runtime**, so it runs on the capped warehouse (`sql/10_streamlit.sql`).
 
+The teardown check also showed two warehouses Snowflake provisions automatically
+(`SNOWFLAKE_LEARNING_WH`, `SYSTEM$STREAMLIT_NOTEBOOK_WH`) with no resource monitor attached. They were
+never used here, but a production setup should attach the monitor to every warehouse, including ones it didn't create.
+
 Lesson: a resource monitor caps warehouses, not everything that bills. Check usage by service type, not just the warehouse you created.
 
 ---
