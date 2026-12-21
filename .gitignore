@@ -234,3 +234,7 @@ data/
 connections.toml
 config.toml
 .streamlit/secrets.toml
+
+# Small curated exports ARE committed (eval results, replay data)
+!docs/data/
+!docs/data/*.csv
