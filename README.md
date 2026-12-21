@@ -196,9 +196,21 @@ and non-overlapping job IDs, the format a scheduled export from a Slurm controll
 - **Small eval set** (16 questions, same author as the semantic view). See above.
 - **The live app ran on a Snowflake trial account** and is no longer running. The screenshots and GIF document it, and everything needed to rebuild it is in this repo.
 
+## Related work
+
+Slurm job efficiency is a well-served problem on live clusters. This project approaches it from the
+data-platform and LLM side rather than replacing these tools:
+
+- **[Jobstats](https://github.com/PrincetonUniversity/jobstats)** (Princeton): per-job CPU/GPU efficiency reports built on Prometheus and Grafana.
+- **[jobscope](https://github.com/KempnerInstitute/jobscope)** (Kempner Institute): efficiency of completed jobs from `sacct`, enriched with DCGM GPU metrics.
+- **[slurm-job-analyzer](https://pypi.org/project/slurm-job-analyzer/)**: GPU-waste and queue analytics from `sacct` exports.
+- **[Open XDMoD](https://open.xdmod.org/)**: the established open-source platform for HPC usage reporting.
+- **[Cortex Analyst evaluations](https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-analyst-evaluations)**: Snowflake's built-in evaluation, which scores a semantic view against its verified queries. The harness here was built from scratch to understand the method and to include an out-of-scope refusal test; comparing the two is listed below.
+
 ## Future work
 
 - A held-out evaluation set written separately from the semantic view, plus verified queries
+- Run the same questions through Snowflake's native Cortex Analyst evaluations and compare with this harness
 - Scheduled incremental loading of daily batches (the generator already produces them)
 - A cluster-activity replay page, hosted outside Snowflake
 
