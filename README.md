@@ -122,7 +122,7 @@ Two things worth noting:
 - **Realistic, messy input on purpose:** `Start = None` for jobs cancelled while pending, `CANCELLED by 18811`, `[D-]HH:MM:SS` durations, memory in `K/M/G` suffixes, GPU usage inside `TRESUsageInMax`.
 - **Parsing in reusable SQL functions** (`DURATION_TO_SEC`, `MEM_TO_GB`), with `TRY_` conversions, so one bad row returns NULL instead of failing the query.
 - **Independent cross-check:** row counts, median waits per partition, the GPU-waste share and cluster totals were computed separately in Python from the source file and matched Snowflake. The only difference was a rounding-mode edge case: a median of exactly 2.25 rounds to 2.3 in Snowflake and 2.2 in Python (banker's rounding). See `sql/09_validation.sql`.
-- **Capacity-realistic totals:** an early version generated a fixed 500k jobs, which implied ~58,000 busy cores, larger than the hardware it claimed to model. The generator now fills a defined cluster to a target utilization (75% CPU, 70% GPU), so totals are physically possible. MIG slices count as fractions of a GPU (`3g.40gb` = 3/7).
+- **Capacity-realistic totals:** an early version generated a fixed 500k jobs, which implied ~58,000 busy cores, larger than the hardware it claimed to model. The generator now fills a defined cluster to a target utilization (75% CPU, 70% GPU), so totals over the period are physically possible. MIG slices count as fractions of a GPU (`3g.40gb` = 3/7).
 
 ---
 
@@ -185,6 +185,7 @@ and non-overlapping job IDs, the format a scheduled export from a Slurm controll
 
 - **Synthetic data.** Patterns (oversized jobs, GPU "hoggers", problem accounts, idle users) were deliberately built in. The point is the pipeline and the method, not the specific percentages.
 - **Simplifications vs. real Slurm:** `MaxRSS` and `TRESUsageInMax` normally sit on job-step lines (`.batch`, `.0`); here they're on the job line. Short `TotalCPU` values in `MM:SS.mmm` format aren't parsed.
+- **Workload demand, not a scheduler.** Queue waits are sampled per job rather than simulated from congestion. Averages match the modeled cluster (≈76% of 2,000 cores, ≈70% of 64 GPUs), but at peak hours the jobs running at once would need ~3,800 cores and ~125 GPUs. A real scheduler would have queued that excess. Ratio-based findings are unaffected. A discrete-event scheduler simulation would be the fix.
 - **The MIG advisor is memory-based only.** A job that fits a slice by memory may still need the compute of a full GPU. Check utilization before moving workloads.
 - **Small eval set** (16 questions, same author as the semantic view). See above.
 - **The live app ran on a Snowflake trial account** and is no longer running. The screenshots and GIF document it, and everything needed to rebuild it is in this repo.
